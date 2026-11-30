@@ -96,6 +96,13 @@ AVISO_DUENO = (
     "🕒 {cuando}"
 )
 
+AVISO_CANCELACION = (
+    "🔕 Turno cancelado\n"
+    "👤 {nombre} (Telegram: {cliente})\n"
+    "✂️ {servicio}\n"
+    "🕒 {cuando}"
+)
+
 CONFIRMACION = (
     "✅ Turno reservado\n\n"
     "👤 {nombre}\n"
@@ -112,14 +119,36 @@ SIN_RESERVA = "No hay ninguna reserva en curso. Para sacar un turno mandá /rese
 
 RESERVA_INTERRUMPIDA = "Cancelé la reserva que tenías a medias."
 
+# --- Turnos guardados y agenda del dueño ---------------------------------
+
+BOTON_CANCELAR = "❌ Cancelar"
+
+TURNO_CLIENTE = "✂️ {servicio}\n🕒 {cuando}"
+
+SIN_TURNOS_CLIENTE = "No tenés turnos próximos. Usá /reservar para sacar uno."
+
+TURNO_CANCELADO = "✅ Turno cancelado. El horario quedó libre."
+
+TURNO_YA_NO_EXISTE = "Ese turno ya no existe."
+
+SIN_TURNOS_DUENO = "No hay turnos próximos."
+
+TURNOS_DUENO = "📋 Próximos turnos:\n\n{lista}"
+
+TURNO_DUENO_LINEA = "🕒 {cuando} — {nombre} ({servicio})"
+
+SOLO_DUENO = "Este comando es solo para el dueño."
+
 AYUDA = (
     "Esto es lo que puedo hacer por ahora:\n\n"
     "/start — menú principal con botones\n"
     "/reservar — sacar un turno paso a paso\n"
+    "/misturnos — ver o cancelar tus turnos\n"
     "/cancelar — cancelar una reserva a medias\n"
     "/horarios — días y horas de atención\n"
     "/precios — lista de precios\n"
     "/ubicacion — dirección y mapa\n"
+    "/turnos — agenda completa (solo el dueño)\n"
     "/ayuda — este mensaje\n\n"
     "¿Querés un turno? Mandá /reservar."
 )

@@ -1,4 +1,4 @@
-"""Bot de Telegram para una peluquería — Días 1 a 7 del proyecto.
+"""Bot de Telegram para una peluquería — Días 1 a 9 del proyecto.
 
 Hoy hace estas cosas:
 - /start muestra un menú con botones.
@@ -6,7 +6,9 @@ Hoy hace estas cosas:
 - Manda el mapa del local con reply_location.
 - /reservar guía al cliente paso a paso: nombre → servicio → día/hora,
   validando los datos y guardando el turno en SQLite.
-- Le avisa al dueño por Telegram cuando entra un turno nuevo.
+- /misturnos lista los turnos del cliente y permite cancelarlos.
+- /turnos muestra la agenda completa, solo para el dueño.
+- Le avisa al dueño por Telegram cuando entra o se cancela un turno.
 - La base de datos impide dos turnos en el mismo horario (restricción UNIQUE).
 
 Ejecutar desde la carpeta del proyecto:
@@ -15,12 +17,15 @@ Ejecutar desde la carpeta del proyecto:
 import logging
 import sys
 import warnings
+from datetime import datetime
+from functools import wraps
 from pathlib import Path
 
 # Permite importar config.py y textos.py aunque se ejecute desde otra carpeta.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from telegram import (
+    BotCommandScopeChat,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     ReplyKeyboardMarkup,
@@ -41,7 +46,15 @@ from telegram.ext import (
 
 import textos
 from config import obtener_owner_id, obtener_token
-from database import guardar_turno, horarios_ocupados, init_db
+from database import (
+    cancelar_turno,
+    guardar_turno,
+    horarios_ocupados,
+    init_db,
+    turno_de,
+    turnos_de,
+    turnos_proximos,
+)
 from validaciones import validar_fecha, validar_nombre
 
 logger = logging.getLogger(__name__)
@@ -126,7 +139,7 @@ async def ayuda(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
-# --- Reserva de turnos (por ahora, en memoria) ----------------------------
+# --- Reserva de turnos ----------------------------------------------------
 
 async def reservar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     """Paso 0: arranca la reserva y pregunta el nombre."""
@@ -173,33 +186,34 @@ async def pedir_hora(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     return HORA
 
 
-async def avisar_dueno(
-    context: ContextTypes.DEFAULT_TYPE,
-    nombre: str,
-    servicio: str,
-    fecha,
-    cliente: str,
-) -> None:
-    """Le manda el aviso al dueño. Si falla, lo registra y NO rompe la reserva.
+def nombre_cliente(usuario) -> str:
+    """Arma 'Ana Pérez (@ana)' para los avisos al dueño."""
+    if usuario is None:
+        return "desconocido"
+    nombre = usuario.full_name
+    if usuario.username:
+        nombre = f"{nombre} (@{usuario.username})"
+    return nombre
+
+
+async def avisar_dueno(context: ContextTypes.DEFAULT_TYPE, texto: str) -> None:
+    """Le manda al dueño un texto ya armado. Si falla, lo registra y sigue.
+
+    Recibe el texto armado para poder reutilizarla con avisos distintos
+    (turno nuevo, turno cancelado) sin duplicar el manejo de errores.
 
     Ejemplo de falla: el dueño nunca le mandó /start al bot, así que Telegram
     no permite escribirle.
     """
     if OWNER_ID is None:
-        logger.warning("OWNER_ID no configurado: no se avisa al dueño del turno.")
+        logger.warning("OWNER_ID no configurado: no se avisa al dueño.")
         return
 
-    texto = textos.AVISO_DUENO.format(
-        nombre=nombre,
-        cliente=cliente,
-        servicio=servicio,
-        cuando=fecha.strftime("%d/%m/%Y %H:%M"),
-    )
     try:
         await context.bot.send_message(chat_id=OWNER_ID, text=texto)
     except TelegramError as e:
         logger.error("No pude avisar al dueño: %s", e)
-    except Exception:  # el aviso es secundario: nunca frena la reserva
+    except Exception:  # el aviso es secundario: nunca frena la operación
         logger.exception("Error inesperado avisando al dueño")
 
 
@@ -247,13 +261,13 @@ async def confirmar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 
     # Primero el cliente recibe su confirmación; después avisamos al dueño.
     # Si el aviso falla, avisar_dueno lo registra y la reserva sigue en pie.
-    usuario = update.effective_user
-    cliente = usuario.full_name if usuario else "desconocido"
-    if usuario and usuario.username:
-        cliente = f"{cliente} (@{usuario.username})"
-    await avisar_dueno(
-        context, datos["nombre"], datos["servicio"], fecha, cliente
+    aviso = textos.AVISO_DUENO.format(
+        nombre=datos["nombre"],
+        cliente=nombre_cliente(update.effective_user),
+        servicio=datos["servicio"],
+        cuando=fecha.strftime("%d/%m/%Y %H:%M"),
     )
+    await avisar_dueno(context, aviso)
 
     datos.clear()
     return ConversationHandler.END
@@ -283,6 +297,114 @@ async def salir_a_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
         reply_markup=teclado_menu(),
     )
     return ConversationHandler.END
+
+
+# --- Turnos guardados y agenda del dueño ----------------------------------
+
+def mostrar(fecha_texto: str) -> str:
+    """'2026-11-25 15:00' → '25/11 15:00' (como se guarda en SQLite)."""
+    return datetime.strptime(fecha_texto, "%Y-%m-%d %H:%M").strftime("%d/%m %H:%M")
+
+
+def solo_dueno(func):
+    """Decorador: deja pasar el comando solo si lo manda el dueño.
+
+    Se escribe una vez y se reutiliza en cualquier comando de administración.
+    """
+
+    @wraps(func)
+    async def envoltura(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        usuario = update.effective_user
+        if OWNER_ID is None or usuario is None or usuario.id != OWNER_ID:
+            if update.effective_message:
+                await update.effective_message.reply_text(textos.SOLO_DUENO)
+            return None
+        return await func(update, context)
+
+    return envoltura
+
+
+@solo_dueno
+async def ver_turnos(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Agenda completa de turnos futuros (solo el dueño)."""
+    turnos = turnos_proximos()
+    if not turnos:
+        await update.effective_message.reply_text(textos.SIN_TURNOS_DUENO)
+        return
+
+    lineas = [
+        textos.TURNO_DUENO_LINEA.format(
+            cuando=mostrar(fecha),
+            nombre=nombre,
+            servicio=servicio,
+        )
+        for _, nombre, servicio, fecha in turnos
+    ]
+    await update.effective_message.reply_text(
+        textos.TURNOS_DUENO.format(lista="\n".join(lineas))
+    )
+
+
+async def mis_turnos(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Lista los turnos del cliente, cada uno con su botón para cancelar."""
+    turnos = turnos_de(update.effective_chat.id)
+    if not turnos:
+        await update.effective_message.reply_text(textos.SIN_TURNOS_CLIENTE)
+        return
+
+    for turno_id, servicio, fecha in turnos:
+        teclado = InlineKeyboardMarkup(
+            [[
+                InlineKeyboardButton(
+                    textos.BOTON_CANCELAR,
+                    callback_data=f"cancelar_{turno_id}",
+                )
+            ]]
+        )
+        await update.effective_message.reply_text(
+            textos.TURNO_CLIENTE.format(
+                servicio=servicio, cuando=mostrar(fecha)
+            ),
+            reply_markup=teclado,
+        )
+
+
+async def cancelar_guardado(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Cancela el turno del botón, solo si es del cliente que lo toca."""
+    query = update.callback_query
+    await query.answer()
+
+    try:
+        turno_id = int(query.data.removeprefix("cancelar_"))
+    except (AttributeError, ValueError):
+        await query.edit_message_text(textos.TURNO_YA_NO_EXISTE)
+        return
+
+    chat_id = update.effective_chat.id
+    turno = turno_de(turno_id, chat_id)
+
+    # El DELETE también exige chat_id: aunque alguien adivine el número de
+    # turno de otra persona, no puede borrarlo.
+    if turno is None or not cancelar_turno(turno_id, chat_id):
+        await query.edit_message_text(textos.TURNO_YA_NO_EXISTE)
+        return
+
+    await query.edit_message_text(textos.TURNO_CANCELADO)
+
+    nombre, servicio, fecha = turno
+    aviso = textos.AVISO_CANCELACION.format(
+        nombre=nombre,
+        cliente=nombre_cliente(update.effective_user),
+        servicio=servicio,
+        cuando=datetime.strptime(fecha, "%Y-%m-%d %H:%M").strftime(
+            "%d/%m/%Y %H:%M"
+        ),
+    )
+    await avisar_dueno(context, aviso)
 
 
 # --- Botones de las consultas ---------------------------------------------
@@ -353,17 +475,36 @@ with warnings.catch_warnings():
 
 # --- Arranque -------------------------------------------------------------
 
+COMANDOS_PUBLICOS = [
+    ("start", "Empezar / ver el menú"),
+    ("reservar", "Sacar un turno paso a paso"),
+    ("misturnos", "Ver o cancelar tus turnos"),
+    ("cancelar", "Cancelar una reserva a medias"),
+    ("horarios", "Días y horas de atención"),
+    ("precios", "Lista de precios"),
+    ("ubicacion", "Dirección y mapa"),
+    ("ayuda", "Qué puede hacer el bot"),
+]
+
+COMANDOS_DUENO = COMANDOS_PUBLICOS + [
+    ("turnos", "Agenda completa (solo dueño)"),
+]
+
+
 async def registrar_comandos(app: Application) -> None:
     """Carga el menú de comandos que Telegram muestra al escribir '/'."""
-    await app.bot.set_my_commands([
-        ("start", "Empezar / ver el menú"),
-        ("reservar", "Sacar un turno paso a paso"),
-        ("cancelar", "Cancelar una reserva a medias"),
-        ("horarios", "Días y horas de atención"),
-        ("precios", "Lista de precios"),
-        ("ubicacion", "Dirección y mapa"),
-        ("ayuda", "Qué puede hacer el bot"),
-    ])
+    await app.bot.set_my_commands(COMANDOS_PUBLICOS)
+
+    # /turnos solo aparece en el menú del dueño. Si Telegram todavía no lo
+    # conoce (nunca le escribió al bot), no es un error fatal.
+    if OWNER_ID is not None:
+        try:
+            await app.bot.set_my_commands(
+                COMANDOS_DUENO,
+                scope=BotCommandScopeChat(chat_id=OWNER_ID),
+            )
+        except TelegramError as e:
+            logger.warning("No pude cargar los comandos del dueño: %s", e)
 
 
 async def manejar_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -392,6 +533,8 @@ def crear_app(token: str) -> Application:
     app.add_handler(CommandHandler("precios", precios))
     app.add_handler(CommandHandler("ubicacion", ubicacion))
     app.add_handler(CommandHandler("ayuda", ayuda))
+    app.add_handler(CommandHandler("turnos", ver_turnos))
+    app.add_handler(CommandHandler("misturnos", mis_turnos))
 
     # La conversación va ANTES del CallbackQueryHandler genérico: si no, el
     # botón "reservar" lo atendería `boton` y la reserva nunca arrancaría.
@@ -399,6 +542,11 @@ def crear_app(token: str) -> Application:
     # Fuera de una reserva, /cancelar no rompe: explica que no hay nada activo.
     app.add_handler(CommandHandler("cancelar", cancelar_fuera))
 
+    # Este handler solo atrapa los botones de cancelar turno; va antes del
+    # genérico para que no se los coma `boton`.
+    app.add_handler(
+        CallbackQueryHandler(cancelar_guardado, pattern=r"^cancelar_\d+$")
+    )
     app.add_handler(CallbackQueryHandler(boton))
     app.add_error_handler(manejar_error)
     return app

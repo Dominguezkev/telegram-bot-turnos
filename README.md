@@ -4,11 +4,13 @@ Bot para un negocio chico (acá, una peluquería de ejemplo) que atiende a los
 clientes por Telegram: responde las consultas de siempre con botones, manda la
 ubicación en un mapa y toma turnos paso a paso.
 
-> 🚧 **Estado: Días 1 a 7 terminados.** Funcionan `/start`, el menú con botones,
+> 🚧 **Estado: Días 1 a 9 terminados.** Funcionan `/start`, el menú con botones,
 > `/horarios`, `/precios`, `/ubicacion` (con mapa), `/ayuda` y el flujo de
 > reserva con `ConversationHandler` (`/reservar` + `/cancelar`). Las fechas y
 > el nombre se validan, los turnos se guardan en **SQLite** (sin duplicados) y
-> el dueño recibe un **aviso por Telegram** cuando entra una reserva.
+> el dueño recibe un **aviso por Telegram** cuando entra o se cancela una
+> reserva. El cliente puede ver y cancelar sus turnos con `/misturnos`, y el
+> dueño tiene la agenda completa con `/turnos`.
 
 ## Qué hace ahora
 
@@ -22,11 +24,15 @@ ubicación en un mapa y toma turnos paso a paso.
 - Guarda el turno en `turnos.db`. Si el horario ya está ocupado, muestra las
   horas tomadas de ese día y vuelve a preguntar.
 - Avisa al dueño por Telegram con el nombre, el servicio y el horario.
-- `/cancelar`: corta la reserva en cualquier paso.
+- `/misturnos`: lista los turnos próximos del cliente, cada uno con un botón
+  **❌ Cancelar**. Al cancelar, el horario queda libre y el dueño recibe el aviso.
+- `/turnos`: agenda completa de turnos próximos, **solo para el dueño**.
+- `/cancelar`: corta la reserva en curso (no cancela turnos ya guardados).
 - `/horarios`, `/precios`, `/ubicacion`: responden también como comandos sueltos.
 - `/ubicacion` manda la dirección y después el mapa con `reply_location`.
 - `/ayuda`: lista los comandos disponibles.
 - Registra los comandos en el menú de Telegram (el que aparece al escribir `/`).
+  `/turnos` solo aparece en el menú del dueño.
 - Si algo falla, el usuario recibe un mensaje amable y el error queda en el log.
 
 ## Requisitos
@@ -161,8 +167,15 @@ La restricción `UNIQUE` es la que impide dos turnos a la misma hora, incluso
 si dos clientes confirman al mismo tiempo. `guardar_turno()` no revisa "a
 mano": intenta insertar y, si SQLite lanza `IntegrityError`, devuelve `False`.
 
-`horarios_ocupados(dia)` consulta las horas tomadas de un día y el bot las
-muestra cuando rechaza un horario.
+Funciones de consulta y cancelación:
+
+| Función | Para qué |
+|---|---|
+| `horarios_ocupados(dia)` | Horas tomadas de un día (se muestran al rechazar) |
+| `turnos_proximos()` | Agenda del dueño: futuros, ordenados por fecha |
+| `turnos_de(chat_id)` | Turnos futuros de un cliente |
+| `turno_de(id, chat_id)` | Datos del turno, solo si es de ese cliente |
+| `cancelar_turno(id, chat_id)` | Borra solo si es de ese cliente (`AND chat_id`) |
 
 El archivo está en `.gitignore` porque tiene datos de clientes:
 
@@ -185,17 +198,76 @@ Cada turno nuevo le llega al dueño por Telegram:
 🕒 25/11/2026 15:00
 ```
 
-- Se manda **después** de guardar el turno y confirmarle al cliente.
-- `avisar_dueno()` atrapa `TelegramError` (por ejemplo, si el dueño nunca hizo
-  `/start`) y solo lo registra en el log: la reserva y la confirmación no se
+Y cuando un cliente cancela:
+
+```text
+🔕 Turno cancelado
+👤 Ana (Telegram: Ana Pérez (@ana))
+✂️ Corte
+🕒 25/11/2026 15:00
+```
+
+- Se manda **después** de guardar (o cancelar) el turno y confirmarle al cliente.
+- `avisar_dueno(context, texto)` recibe el texto ya armado. Así el mismo
+  manejo de errores sirve para los dos avisos, sin duplicar código.
+- Atrapa `TelegramError` (por ejemplo, si el dueño nunca hizo `/start`) y solo
+  lo registra en el log: la reserva, la cancelación y la confirmación no se
   pierden.
 - Para la demo: dos celulares o dos cuentas, uno reserva y el otro recibe el
   aviso.
 
+## Turnos guardados y agenda
+
+### Cliente: `/misturnos`
+
+Lista solo los turnos **futuros de ese chat**, ordenados por fecha, cada uno
+con su botón:
+
+```text
+✂️ Corte
+🕒 25/11 15:00
+[ ❌ Cancelar ]
+```
+
+El botón manda `cancelar_7` (el número es el `id` del turno). Al tocarlo:
+
+1. Se verifica que el turno exista **y sea de ese `chat_id`**.
+2. Se borra con `DELETE ... WHERE id = ? AND chat_id = ?`.
+3. El horario queda libre para que otro cliente lo reserve.
+4. El dueño recibe el aviso de cancelación.
+
+> 🔒 Aunque alguien adivine el número de turno de otra persona, el `AND
+> chat_id = ?` impide borrarlo. Nunca confíes solo en el dato que llega en el
+> botón.
+
+### Dueño: `/turnos`
+
+```text
+📋 Próximos turnos:
+
+🕒 25/11 15:00 — Ana (Corte)
+🕒 25/11 17:30 — Beto (Color)
+```
+
+Está protegido con el decorador `solo_dueno`, que compara
+`update.effective_user.id` con `OWNER_ID`. Si no coincide (o si `OWNER_ID` no
+está configurado), responde **"Este comando es solo para el dueño."** y no
+consulta la base.
+
+El decorador se escribe una vez y se puede reutilizar en cualquier comando de
+administración futuro:
+
+```python
+@solo_dueno
+async def ver_turnos(update, context):
+    ...
+```
+
 ## Personalizarlo para otro negocio
 
 Casi todo está en [`textos.py`](textos.py): nombre, horarios, precios,
-dirección, coordenadas y el formato del aviso al dueño (`AVISO_DUENO`). Los
+dirección, coordenadas y los formatos de aviso al dueño (`AVISO_DUENO` y
+`AVISO_CANCELACION`). Los
 horarios son tuplas (`HORARIO_SEMANA`, `HORARIO_SABADO`) para que el texto de
 `/horarios` y la validación de turnos usen los mismos números. Para las
 coordenadas, abrí Google Maps, hacé clic derecho sobre el local → "¿Qué hay
@@ -210,7 +282,7 @@ otros rubros (por ejemplo "🛠 Servicios" en vez de "💲 Precios").
 telegram-bot-turnos/
 ├── bot.py              # handlers, teclados, conversación y arranque
 ├── config.py           # lee TOKEN y OWNER_ID desde .env
-├── database.py         # SQLite: tabla, guardar turno y horarios ocupados
+├── database.py         # SQLite: guardar, consultar y cancelar turnos
 ├── textos.py           # textos y datos del negocio (editar acá)
 ├── validaciones.py     # validación de nombre y fechas/horarios, sin Telegram
 ├── turnos.db           # se crea al arrancar (ignorado por git)
@@ -218,9 +290,9 @@ telegram-bot-turnos/
 ├── requirements.txt
 ├── requirements-dev.txt
 └── tests/
-    ├── test_bot.py           # textos, botones, mapa, reserva, aviso y errores
+    ├── test_bot.py           # textos, reserva, /turnos, /misturnos y avisos
     ├── test_config.py        # lectura de OWNER_ID desde el entorno
-    ├── test_database.py      # duplicados, horarios ocupados y SQL injection
+    ├── test_database.py      # duplicados, agenda, cancelación y SQL injection
     └── test_validaciones.py  # nombre y fechas válidas, pasadas, domingos y horarios
 ```
 
@@ -243,7 +315,10 @@ python tests/test_validaciones.py
 ```
 
 Los tests del aviso usan `AsyncMock` para simular el envío y comprobar que, si
-Telegram rechaza el mensaje, el cliente igual recibe su confirmación.
+Telegram rechaza el mensaje, el cliente igual recibe su confirmación. Los de
+`/turnos` verifican que un usuario que no es el dueño sea rechazado sin
+consultar la base, y los de `/misturnos` que un cliente no pueda borrar un
+turno ajeno.
 
 ## Seguridad
 
@@ -254,6 +329,8 @@ Telegram rechaza el mensaje, el cliente igual recibe su confirmación.
 | SQL parametrizado | Los valores van con `?`: un nombre con comillas no altera la base |
 | Base fuera de git | `turnos.db` tiene datos de clientes y está ignorado |
 | Aviso aislado | Si falla el mensaje al dueño, la reserva no se rompe |
+| Comando de dueño | `/turnos` compara el ID con `OWNER_ID` antes de consultar |
+| Cancelación verificada | `DELETE ... AND chat_id = ?`: no se borran turnos ajenos |
 | Nombre validado | 2 a 50 caracteres, sin espacios de más |
 | Error controlado | El usuario ve un mensaje genérico, el detalle va al log |
 | Opción inválida | Un botón viejo no rompe nada: se muestra el menú |
@@ -261,8 +338,7 @@ Telegram rechaza el mensaje, el cliente igual recibe su confirmación.
 
 ## Próximos pasos
 
-1. Día 8-9: `/turnos` solo para el dueño (verificando su `OWNER_ID`) y
-   cancelación de turnos ya guardados.
-2. Día 10-12: logging en archivo, despliegue en Railway o Render con el token
-   como variable de entorno y un volumen para `turnos.db`.
+1. Día 10: logging en archivo, más tests de flujo y preparación del despliegue.
+2. Día 11-12: despliegue en Railway o Render con el token como variable de
+   entorno y un volumen para `turnos.db`.
 3. Semana 2: README con capturas, video demo de 1-2 minutos y propuestas.

@@ -63,3 +63,57 @@ def horarios_ocupados(dia: date | datetime) -> list[str]:
             (patron,),
         ).fetchall()
     return [fila[0][11:16] for fila in filas]
+
+
+def _ahora_texto() -> str:
+    """Las fechas se guardan como 'AAAA-MM-DD HH:MM', así que comparar texto sirve."""
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def turnos_proximos() -> list[tuple[int, str, str, str]]:
+    """Todos los turnos futuros, ordenados por fecha (para el dueño)."""
+    with closing(_conectar()) as con:
+        return con.execute(
+            "SELECT id, nombre, servicio, fecha_hora FROM turnos "
+            "WHERE fecha_hora >= ? ORDER BY fecha_hora",
+            (_ahora_texto(),),
+        ).fetchall()
+
+
+def turnos_de(chat_id: int) -> list[tuple[int, str, str]]:
+    """Turnos futuros de un cliente: (id, servicio, fecha_hora)."""
+    with closing(_conectar()) as con:
+        return con.execute(
+            "SELECT id, servicio, fecha_hora FROM turnos "
+            "WHERE chat_id = ? AND fecha_hora >= ? ORDER BY fecha_hora",
+            (chat_id, _ahora_texto()),
+        ).fetchall()
+
+
+def turno_de(turno_id: int, chat_id: int) -> tuple[str, str, str] | None:
+    """Datos de un turno SI pertenece a ese cliente: (nombre, servicio, fecha_hora).
+
+    Se usa antes de borrar para poder avisarle al dueño qué turno se canceló.
+    """
+    with closing(_conectar()) as con:
+        fila = con.execute(
+            "SELECT nombre, servicio, fecha_hora FROM turnos "
+            "WHERE id = ? AND chat_id = ?",
+            (turno_id, chat_id),
+        ).fetchone()
+    return tuple(fila) if fila else None
+
+
+def cancelar_turno(turno_id: int, chat_id: int) -> bool:
+    """Borra el turno SOLO si pertenece a ese cliente. True si lo borró.
+
+    El ``AND chat_id = ?`` es clave: aunque alguien adivine el número de turno
+    de otra persona, no puede borrarlo.
+    """
+    with closing(_conectar()) as con:
+        cur = con.execute(
+            "DELETE FROM turnos WHERE id = ? AND chat_id = ?",
+            (turno_id, chat_id),
+        )
+        con.commit()
+        return cur.rowcount > 0

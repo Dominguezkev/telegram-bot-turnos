@@ -11,7 +11,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 # Permite importar bot.py y textos.py desde cualquier carpeta
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -68,14 +68,16 @@ def botones(teclado):
     return [boton for fila in teclado.inline_keyboard for boton in fila]
 
 
-def update_de(texto):
+def update_de(texto, user_id=123, nombre="Ana Pérez", username="ana"):
     """Arma un update como el que llega cuando el cliente escribe."""
     mensaje = MensajeFalso(texto)
     return SimpleNamespace(
         message=mensaje,
         effective_message=mensaje,
-        effective_chat=SimpleNamespace(id=123),
-        effective_user=SimpleNamespace(full_name="Ana Pérez", username="ana"),
+        effective_chat=SimpleNamespace(id=user_id),
+        effective_user=SimpleNamespace(
+            id=user_id, full_name=nombre, username=username
+        ),
     ), mensaje
 
 
@@ -111,8 +113,9 @@ def test_coordenadas_dentro_de_rango():
 
 
 def test_ayuda_lista_todos_los_comandos():
-    for comando in ("/start", "/reservar", "/cancelar", "/horarios",
-                    "/precios", "/ubicacion", "/ayuda"):
+    for comando in ("/start", "/reservar", "/misturnos", "/cancelar",
+                    "/horarios", "/precios", "/ubicacion", "/turnos",
+                    "/ayuda"):
         assert comando in textos.AYUDA
 
 
@@ -122,7 +125,8 @@ def test_no_quedan_marcadores_sin_completar():
                    "PREGUNTA_HORA", "CONFIRMACION", "ERROR_FECHA_FORMATO",
                    "ERROR_FECHA_PASADA", "ERROR_DOMINGO",
                    "ERROR_FUERA_DE_HORARIO", "ERROR_NOMBRE",
-                   "TURNO_OCUPADO", "AVISO_DUENO"):
+                   "TURNO_OCUPADO", "AVISO_DUENO", "AVISO_CANCELACION",
+                   "TURNO_CLIENTE", "TURNOS_DUENO", "TURNO_DUENO_LINEA"):
         valor = getattr(textos, nombre)
         assert "TODO" not in valor and "tu_" not in valor
 
@@ -221,12 +225,11 @@ def test_flujo_completo_de_reserva():
     assert "Corte" in confirmacion
     assert "25/11/2026 15:00" in confirmacion
     assert guardados == [(123, "Ana", "Corte", datetime(2026, 11, 25, 15, 0))]
-    assert aviso.await_args.args[1:] == (
-        "Ana",
-        "Corte",
-        datetime(2026, 11, 25, 15, 0),
-        "Ana Pérez (@ana)",
-    )
+    texto_aviso = aviso.await_args.args[1]
+    assert "Ana" in texto_aviso
+    assert "Corte" in texto_aviso
+    assert "25/11/2026 15:00" in texto_aviso
+    assert "Ana Pérez (@ana)" in texto_aviso
     assert context.user_data == {}, "no hay que dejar datos de la reserva vieja"
 
 
@@ -314,25 +317,23 @@ def test_cancelar_fuera_de_reserva_no_rompe():
 
 # --- Aviso al dueño -------------------------------------------------------
 
-def test_aviso_al_dueno_manda_chat_id_y_detalle():
+def test_aviso_al_dueno_manda_el_texto_armado():
     enviar = AsyncMock()
     context = SimpleNamespace(bot=SimpleNamespace(send_message=enviar))
+    texto = textos.AVISO_DUENO.format(
+        nombre="Ana",
+        cliente="Ana Pérez (@ana)",
+        servicio="Corte",
+        cuando="25/11/2026 15:00",
+    )
 
     with patch.object(bot, "OWNER_ID", 999):
-        asyncio.run(bot.avisar_dueno(
-            context,
-            "Ana",
-            "Corte",
-            datetime(2026, 11, 25, 15, 0),
-            "Ana Pérez (@ana)",
-        ))
+        asyncio.run(bot.avisar_dueno(context, texto))
 
     enviar.assert_awaited_once()
     kwargs = enviar.await_args.kwargs
     assert kwargs["chat_id"] == 999
-    assert "Ana" in kwargs["text"]
-    assert "Corte" in kwargs["text"]
-    assert "25/11/2026 15:00" in kwargs["text"]
+    assert kwargs["text"] == texto
     assert "@ana" in kwargs["text"]
 
 
@@ -341,13 +342,7 @@ def test_aviso_al_dueno_no_explota_si_telegram_falla():
     context = SimpleNamespace(bot=SimpleNamespace(send_message=enviar))
 
     with patch.object(bot, "OWNER_ID", 999), patch.object(bot.logger, "error"):
-        asyncio.run(bot.avisar_dueno(
-            context,
-            "Ana",
-            "Corte",
-            datetime(2026, 11, 25, 15, 0),
-            "Ana Pérez",
-        ))
+        asyncio.run(bot.avisar_dueno(context, "🔔 Nuevo turno"))
 
     enviar.assert_awaited_once()
 
@@ -357,13 +352,7 @@ def test_sin_owner_id_no_intenta_avisar():
     context = SimpleNamespace(bot=SimpleNamespace(send_message=enviar))
 
     with patch.object(bot, "OWNER_ID", None), patch.object(bot.logger, "warning"):
-        asyncio.run(bot.avisar_dueno(
-            context,
-            "Ana",
-            "Corte",
-            datetime(2026, 11, 25, 15, 0),
-            "Ana Pérez",
-        ))
+        asyncio.run(bot.avisar_dueno(context, "🔔 Nuevo turno"))
 
     enviar.assert_not_awaited()
 
@@ -390,6 +379,184 @@ def test_si_falla_el_aviso_el_cliente_igual_recibe_la_confirmacion():
     context.bot.send_message.assert_awaited_once()
 
 
+# --- Turnos guardados y agenda del dueño ----------------------------------
+
+def test_mostrar_formatea_la_fecha_guardada():
+    assert bot.mostrar("2026-11-25 15:00") == "25/11 15:00"
+
+
+def test_turnos_rechaza_a_quien_no_es_el_dueno():
+    update, mensaje = update_de("/turnos", user_id=123)
+    consultar = Mock()
+
+    with patch.object(bot, "OWNER_ID", 999), patch.object(
+        bot, "turnos_proximos", consultar
+    ):
+        asyncio.run(bot.ver_turnos(update, None))
+
+    assert mensaje.textos[0][0] == textos.SOLO_DUENO
+    consultar.assert_not_called()
+
+
+def test_turnos_rechaza_a_todos_si_no_hay_owner_id():
+    update, mensaje = update_de("/turnos", user_id=123)
+
+    with patch.object(bot, "OWNER_ID", None):
+        asyncio.run(bot.ver_turnos(update, None))
+
+    assert mensaje.textos[0][0] == textos.SOLO_DUENO
+
+
+def test_turnos_muestra_la_agenda_al_dueno():
+    update, mensaje = update_de("/turnos", user_id=999)
+    filas = [
+        (1, "Ana", "Corte", "2026-12-01 15:00"),
+        (2, "Beto", "Color", "2026-12-01 16:30"),
+    ]
+
+    with patch.object(bot, "OWNER_ID", 999), patch.object(
+        bot, "turnos_proximos", return_value=filas
+    ):
+        asyncio.run(bot.ver_turnos(update, None))
+
+    texto = mensaje.textos[0][0]
+    assert "Próximos turnos" in texto
+    assert "🕒 01/12 15:00 — Ana (Corte)" in texto
+    assert "🕒 01/12 16:30 — Beto (Color)" in texto
+
+
+def test_turnos_sin_reservas_avisa_al_dueno():
+    update, mensaje = update_de("/turnos", user_id=999)
+
+    with patch.object(bot, "OWNER_ID", 999), patch.object(
+        bot, "turnos_proximos", return_value=[]
+    ):
+        asyncio.run(bot.ver_turnos(update, None))
+
+    assert mensaje.textos[0][0] == textos.SIN_TURNOS_DUENO
+
+
+def test_mis_turnos_lista_con_boton_de_cancelar():
+    update, mensaje = update_de("/misturnos")
+    consultar = Mock(return_value=[(7, "Corte", "2026-11-25 15:00")])
+
+    with patch.object(bot, "turnos_de", consultar):
+        asyncio.run(bot.mis_turnos(update, None))
+
+    consultar.assert_called_once_with(123)
+    texto, teclado = mensaje.textos[0]
+    assert texto == "✂️ Corte\n🕒 25/11 15:00"
+    boton = botones(teclado)[0]
+    assert boton.text == textos.BOTON_CANCELAR
+    assert boton.callback_data == "cancelar_7"
+
+
+def test_mis_turnos_sin_reservas_invita_a_reservar():
+    update, mensaje = update_de("/misturnos")
+
+    with patch.object(bot, "turnos_de", return_value=[]):
+        asyncio.run(bot.mis_turnos(update, None))
+
+    assert mensaje.textos[0][0] == textos.SIN_TURNOS_CLIENTE
+    assert "/reservar" in mensaje.textos[0][0]
+
+
+def test_cancelar_guardado_borra_y_avisa_al_dueno():
+    query = QueryFalsa("cancelar_7")
+    update = SimpleNamespace(
+        callback_query=query,
+        effective_chat=SimpleNamespace(id=123),
+        effective_user=SimpleNamespace(
+            id=123, full_name="Ana Pérez", username="ana"
+        ),
+    )
+    buscar = Mock(return_value=("Ana", "Corte", "2026-11-25 15:00"))
+    borrar = Mock(return_value=True)
+    aviso = AsyncMock()
+
+    with patch.object(bot, "turno_de", buscar), patch.object(
+        bot, "cancelar_turno", borrar
+    ), patch.object(bot, "avisar_dueno", aviso):
+        asyncio.run(bot.cancelar_guardado(update, None))
+
+    assert query.answered
+    buscar.assert_called_once_with(7, 123)
+    borrar.assert_called_once_with(7, 123)
+    assert query.editados[-1][0] == textos.TURNO_CANCELADO
+    texto_aviso = aviso.await_args.args[1]
+    assert "🔕 Turno cancelado" in texto_aviso
+    assert "Ana" in texto_aviso
+    assert "Corte" in texto_aviso
+    assert "25/11/2026 15:00" in texto_aviso
+
+
+def test_no_se_puede_cancelar_un_turno_ajeno():
+    query = QueryFalsa("cancelar_7")
+    update = SimpleNamespace(
+        callback_query=query,
+        effective_chat=SimpleNamespace(id=456),
+        effective_user=SimpleNamespace(id=456, full_name="Beto", username=None),
+    )
+    borrar = Mock(return_value=False)
+    aviso = AsyncMock()
+
+    with patch.object(bot, "turno_de", return_value=None), patch.object(
+        bot, "cancelar_turno", borrar
+    ), patch.object(bot, "avisar_dueno", aviso):
+        asyncio.run(bot.cancelar_guardado(update, None))
+
+    assert query.editados[-1][0] == textos.TURNO_YA_NO_EXISTE
+    borrar.assert_not_called()
+    aviso.assert_not_awaited()
+
+
+def test_si_el_turno_ya_no_esta_no_avisa_al_dueno():
+    query = QueryFalsa("cancelar_7")
+    update = SimpleNamespace(
+        callback_query=query,
+        effective_chat=SimpleNamespace(id=123),
+        effective_user=SimpleNamespace(id=123, full_name="Ana", username=None),
+    )
+    aviso = AsyncMock()
+
+    with patch.object(
+        bot, "turno_de", return_value=("Ana", "Corte", "2026-11-25 15:00")
+    ), patch.object(bot, "cancelar_turno", return_value=False), patch.object(
+        bot, "avisar_dueno", aviso
+    ):
+        asyncio.run(bot.cancelar_guardado(update, None))
+
+    assert query.editados[-1][0] == textos.TURNO_YA_NO_EXISTE
+    aviso.assert_not_awaited()
+
+
+def test_menu_publico_no_muestra_el_comando_del_dueno():
+    set_my_commands = AsyncMock()
+    app = SimpleNamespace(bot=SimpleNamespace(set_my_commands=set_my_commands))
+
+    with patch.object(bot, "OWNER_ID", None):
+        asyncio.run(bot.registrar_comandos(app))
+
+    comandos = [c[0] for c in set_my_commands.await_args.args[0]]
+    assert "misturnos" in comandos
+    assert "turnos" not in comandos
+    assert set_my_commands.await_count == 1
+
+
+def test_el_dueno_tiene_turnos_en_su_menu():
+    set_my_commands = AsyncMock()
+    app = SimpleNamespace(bot=SimpleNamespace(set_my_commands=set_my_commands))
+
+    with patch.object(bot, "OWNER_ID", 999):
+        asyncio.run(bot.registrar_comandos(app))
+
+    assert set_my_commands.await_count == 2
+    llamada_dueno = set_my_commands.await_args_list[1]
+    comandos = [c[0] for c in llamada_dueno.args[0]]
+    assert "turnos" in comandos
+    assert llamada_dueno.kwargs["scope"].chat_id == 999
+
+
 # --- Errores no manejados -------------------------------------------------
 
 def test_error_handler_avisa_al_usuario():
@@ -397,7 +564,8 @@ def test_error_handler_avisa_al_usuario():
     update = SimpleNamespace(effective_message=mensaje)
 
     with patch.object(bot.logger, "error"):
-        asyncio.run(bot.manejar_error(update, SimpleNamespace(error=RuntimeError("boom"))))
+        error = SimpleNamespace(error=RuntimeError("boom"))
+        asyncio.run(bot.manejar_error(update, error))
 
     assert mensaje.textos[0][0] == textos.MENSAJE_ERROR
 
@@ -431,6 +599,27 @@ def test_la_conversacion_se_registra_antes_del_boton_generico():
 
     # Si el genérico va primero, se come el toque de "reservar".
     assert indice_conversacion < indice_callback
+
+
+def test_cancelar_turno_va_antes_del_callback_generico():
+    app = bot.crear_app("123456789:AAHfake-token-para-probar")
+    handlers = app.handlers[0]
+
+    indice_cancelar = next(
+        i
+        for i, h in enumerate(handlers)
+        if isinstance(h, CallbackQueryHandler)
+        and h.callback is bot.cancelar_guardado
+    )
+    indice_generico = next(
+        i
+        for i, h in enumerate(handlers)
+        if isinstance(h, CallbackQueryHandler) and h.callback is bot.boton
+    )
+
+    assert indice_cancelar < indice_generico
+    assert handlers[indice_cancelar].pattern.match("cancelar_7")
+    assert not handlers[indice_cancelar].pattern.match("otra_cosa")
 
 
 def test_la_app_registra_el_manejador_de_errores():
