@@ -1,4 +1,4 @@
-"""Bot de Telegram para una peluquería — Días 1 a 9 del proyecto.
+"""Bot de Telegram para una peluquería — Días 1 a 10 del proyecto.
 
 Hoy hace estas cosas:
 - /start muestra un menú con botones.
@@ -10,6 +10,7 @@ Hoy hace estas cosas:
 - /turnos muestra la agenda completa, solo para el dueño.
 - Le avisa al dueño por Telegram cuando entra o se cancela un turno.
 - La base de datos impide dos turnos en el mismo horario (restricción UNIQUE).
+- Registra los eventos importantes en consola y en bot.log, sin el token.
 
 Ejecutar desde la carpeta del proyecto:
     python bot.py
@@ -55,6 +56,7 @@ from database import (
     turnos_de,
     turnos_proximos,
 )
+from logger_config import configurar_logging
 from validaciones import validar_fecha, validar_nombre
 
 logger = logging.getLogger(__name__)
@@ -250,6 +252,13 @@ async def confirmar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         )
         return HORA
 
+    # Sin nombre ni usuario: con el chat_id alcanza y cuidamos datos personales.
+    logger.info(
+        "Turno guardado: chat_id=%s fecha=%s",
+        update.effective_chat.id,
+        fecha.strftime("%Y-%m-%d %H:%M"),
+    )
+
     await update.message.reply_text(
         textos.CONFIRMACION.format(
             nombre=datos["nombre"],
@@ -316,6 +325,11 @@ def solo_dueno(func):
     async def envoltura(update: Update, context: ContextTypes.DEFAULT_TYPE):
         usuario = update.effective_user
         if OWNER_ID is None or usuario is None or usuario.id != OWNER_ID:
+            logger.warning(
+                "Intento no autorizado de %s: user_id=%s",
+                func.__name__,
+                getattr(usuario, "id", None),
+            )
             if update.effective_message:
                 await update.effective_message.reply_text(textos.SOLO_DUENO)
             return None
@@ -393,6 +407,7 @@ async def cancelar_guardado(
         await query.edit_message_text(textos.TURNO_YA_NO_EXISTE)
         return
 
+    logger.info("Turno cancelado: id=%s chat_id=%s", turno_id, chat_id)
     await query.edit_message_text(textos.TURNO_CANCELADO)
 
     nombre, servicio, fecha = turno
@@ -553,13 +568,7 @@ def crear_app(token: str) -> Application:
 
 
 def main() -> None:
-    logging.basicConfig(
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        level=logging.INFO,
-    )
-    # httpx registra las URLs completas de las peticiones y la URL de Telegram
-    # incluye el token: en INFO lo estaríamos filtrando en los logs.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    configurar_logging()
 
     init_db()  # crea turnos.db la primera vez
     if OWNER_ID is None:

@@ -4,13 +4,14 @@ Bot para un negocio chico (acá, una peluquería de ejemplo) que atiende a los
 clientes por Telegram: responde las consultas de siempre con botones, manda la
 ubicación en un mapa y toma turnos paso a paso.
 
-> 🚧 **Estado: Días 1 a 9 terminados.** Funcionan `/start`, el menú con botones,
+> 🚧 **Estado: Días 1 a 10 terminados.** Funcionan `/start`, el menú con botones,
 > `/horarios`, `/precios`, `/ubicacion` (con mapa), `/ayuda` y el flujo de
 > reserva con `ConversationHandler` (`/reservar` + `/cancelar`). Las fechas y
 > el nombre se validan, los turnos se guardan en **SQLite** (sin duplicados) y
 > el dueño recibe un **aviso por Telegram** cuando entra o se cancela una
 > reserva. El cliente puede ver y cancelar sus turnos con `/misturnos`, y el
-> dueño tiene la agenda completa con `/turnos`.
+> dueño tiene la agenda completa con `/turnos`. El bot registra todo en
+> consola y en `bot.log`, y está listo para desplegar.
 
 ## Qué hace ahora
 
@@ -94,10 +95,47 @@ En Windows: `venv\Scripts\python bot.py`.
 Vas a ver algo así:
 
 ```text
-2026-11-23 18:30:00 - __main__ - INFO - Bot iniciado. Abrí Telegram y mandá /start.
+2026-11-23 18:30:00,000 | INFO | __main__ | Bot iniciado. Abrí Telegram y mandá /start.
 ```
 
 Abrí el bot en Telegram, mandá `/start` y probá los botones. `Ctrl+C` lo frena.
+
+## Logs
+
+[`logger_config.py`](logger_config.py) configura dos destinos:
+
+- **Consola**: lo que ves mientras el bot corre.
+- **`bot.log`**: un archivo que rota al llegar a 1 MB y guarda 3 versiones
+  viejas (`bot.log.1`, `bot.log.2`, `bot.log.3`).
+
+Se registran los eventos importantes:
+
+```text
+INFO  | Turno guardado: chat_id=123 fecha=2026-12-01 15:00
+INFO  | Turno cancelado: id=7 chat_id=123
+WARN  | Intento no autorizado de ver_turnos: user_id=456
+ERROR | No pude avisar al dueño: ...
+```
+
+Los logs **no guardan el nombre del cliente**: con `chat_id` alcanza para
+seguir un caso, y así se cuidan los datos personales. `bot.log*` está en
+`.gitignore`.
+
+Para mirar el log en el servidor:
+
+```bash
+tail -f bot.log
+```
+
+### Protección del token
+
+El token de Telegram viaja dentro de la URL de cada pedido. `httpx` (la
+librería que usa `python-telegram-bot`) registra esas URLs a nivel INFO, así que
+`configurar_logging()` lo baja a WARNING. Además hay un filtro que reemplaza
+cualquier token que se escape por `<token oculto>`, como segunda barrera.
+
+Si alguna vez ves el token en un log o en un commit: andá a BotFather, usá
+`/revoke` y cambiá el token en el momento.
 
 ## Flujo de reserva
 
@@ -276,6 +314,29 @@ aquí?" y copiá los dos números en `LATITUD` y `LONGITUD`.
 Después, en [`bot.py`](bot.py), cambiá las etiquetas de los botones si querés
 otros rubros (por ejemplo "🛠 Servicios" en vez de "💲 Precios").
 
+## Desplegar
+
+El bot usa **polling**: le pregunta a Telegram cada tanto y no abre ningún
+puerto. Por eso en Railway, Render o similar tiene que correr como **worker /
+proceso en segundo plano**, no como "web service".
+
+Checklist:
+
+1. Crear el servicio apuntando a este repositorio.
+2. Cargar `TOKEN` y `OWNER_ID` en el panel de variables de entorno. **No** se
+   sube el archivo `.env`.
+3. Comando de inicio: `python bot.py`.
+4. Elegir una versión de Python que ofrezca la plataforma y probar localmente
+   con esa misma versión. `requirements.txt` tiene las versiones exactas que
+   usa el proyecto.
+5. Montar un **volumen persistente** para `turnos.db` (y `bot.log`), o pasar a
+   PostgreSQL. Sin volumen, los turnos se pierden en cada redeploy.
+6. Revisar los planes actuales de la plataforma: cambian seguido y no todos los
+   planes gratuitos permiten workers o discos persistentes.
+
+La consola del servidor también recibe los logs, así que aunque `bot.log` no
+persista, los eventos se pueden ver en el panel de la plataforma.
+
 ## Estructura
 
 ```text
@@ -283,9 +344,11 @@ telegram-bot-turnos/
 ├── bot.py              # handlers, teclados, conversación y arranque
 ├── config.py           # lee TOKEN y OWNER_ID desde .env
 ├── database.py         # SQLite: guardar, consultar y cancelar turnos
+├── logger_config.py    # logging a consola y bot.log, con filtro de token
 ├── textos.py           # textos y datos del negocio (editar acá)
 ├── validaciones.py     # validación de nombre y fechas/horarios, sin Telegram
 ├── turnos.db           # se crea al arrancar (ignorado por git)
+├── bot.log             # se crea al arrancar (ignorado por git)
 ├── .env.example        # plantilla del .env
 ├── requirements.txt
 ├── requirements-dev.txt
@@ -293,6 +356,7 @@ telegram-bot-turnos/
     ├── test_bot.py           # textos, reserva, /turnos, /misturnos y avisos
     ├── test_config.py        # lectura de OWNER_ID desde el entorno
     ├── test_database.py      # duplicados, agenda, cancelación y SQL injection
+    ├── test_logging.py       # eventos importantes y token fuera de los logs
     └── test_validaciones.py  # nombre y fechas válidas, pasadas, domingos y horarios
 ```
 
@@ -305,9 +369,10 @@ pip install -r requirements-dev.txt
 python -m pytest tests/ -q
 ```
 
-`test_database.py` y `test_config.py` usan fixtures de pytest (`tmp_path`,
-`monkeypatch`, `pytest.raises`), así que esos archivos necesitan pytest.
-`test_bot.py` y `test_validaciones.py` también se pueden correr sin pytest:
+`test_database.py`, `test_config.py` y `test_logging.py` usan fixtures de
+pytest (`tmp_path`, `monkeypatch`, `caplog`, `pytest.raises`), así que esos
+archivos necesitan pytest. `test_bot.py` y `test_validaciones.py` también se
+pueden correr sin pytest:
 
 ```bash
 python tests/test_bot.py
@@ -318,14 +383,16 @@ Los tests del aviso usan `AsyncMock` para simular el envío y comprobar que, si
 Telegram rechaza el mensaje, el cliente igual recibe su confirmación. Los de
 `/turnos` verifican que un usuario que no es el dueño sea rechazado sin
 consultar la base, y los de `/misturnos` que un cliente no pueda borrar un
-turno ajeno.
+turno ajeno. `test_logging.py` comprueba que el token no aparezca en el archivo
+de log, que `httpx` no registre las URLs con token y que los eventos clave
+(turno guardado, cancelado e intento no autorizado) queden registrados.
 
 ## Seguridad
 
 | Medida | Qué hace |
 |---|---|
 | Token en `.env` | Ni en el código ni en GitHub; `.env` está ignorado |
-| Logs sin token | `httpx` bajado a WARNING: sus URLs incluyen el token |
+| Logs sin token | `httpx` bajado a WARNING y filtro que reemplaza tokens por `<token oculto>` |
 | SQL parametrizado | Los valores van con `?`: un nombre con comillas no altera la base |
 | Base fuera de git | `turnos.db` tiene datos de clientes y está ignorado |
 | Aviso aislado | Si falla el mensaje al dueño, la reserva no se rompe |
@@ -338,7 +405,6 @@ turno ajeno.
 
 ## Próximos pasos
 
-1. Día 10: logging en archivo, más tests de flujo y preparación del despliegue.
-2. Día 11-12: despliegue en Railway o Render con el token como variable de
-   entorno y un volumen para `turnos.db`.
-3. Semana 2: README con capturas, video demo de 1-2 minutos y propuestas.
+1. Día 11-12: desplegar en Railway o Render con las variables de entorno y un
+   volumen para `turnos.db`.
+2. Semana 2: README con capturas, video demo de 1-2 minutos y propuestas.
