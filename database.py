@@ -4,12 +4,18 @@ El archivo ``turnos.db`` vive junto al bot y está ignorado por git porque
 contiene datos de clientes. En el despliegue (Railway/Render) va a necesitar
 un volumen persistente o PostgreSQL.
 """
+import os
 import sqlite3
 from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
 
-DB = str(Path(__file__).resolve().parent / "turnos.db")
+BASE_DIR = Path(__file__).resolve().parent
+
+# En producción se monta un volumen (por ejemplo /data) y se configura
+# DATA_DIR. Sin esa variable, todo queda junto al código, como en local.
+DATA_DIR = Path(os.getenv("DATA_DIR", BASE_DIR))
+DB = str(DATA_DIR / "turnos.db")
 
 
 def _conectar() -> sqlite3.Connection:
@@ -17,7 +23,8 @@ def _conectar() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    """Crea la tabla si no existe. Se puede llamar en cada arranque."""
+    """Crea la carpeta y la tabla si no existen. Se llama en cada arranque."""
+    Path(DB).parent.mkdir(parents=True, exist_ok=True)
     with closing(_conectar()) as con, con:
         con.execute(
             """

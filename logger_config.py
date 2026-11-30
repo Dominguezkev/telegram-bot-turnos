@@ -5,12 +5,16 @@ es lo único que cuenta qué pasó. Se escribe en ``bot.log`` (ignorado por git)
 y también en la consola.
 """
 import logging
+import os
 import re
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-RUTA_LOG = BASE_DIR / "bot.log"
+
+# Igual que database.py: si hay DATA_DIR (volumen en producción), el log va ahí.
+DATA_DIR = Path(os.getenv("DATA_DIR", BASE_DIR))
+RUTA_LOG = DATA_DIR / "bot.log"
 
 FORMATO = "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
 
@@ -54,9 +58,12 @@ def configurar_logging(ruta_log: str | Path | None = None) -> None:
     consola = logging.StreamHandler()
     consola.setFormatter(formato)
 
+    ruta = Path(ruta_log or RUTA_LOG)
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+
     # Al llegar a 1 MB, el archivo pasa a bot.log.1 y se guardan 3 viejos.
     archivo = RotatingFileHandler(
-        ruta_log or RUTA_LOG,
+        ruta,
         maxBytes=1_000_000,
         backupCount=3,
         encoding="utf-8",

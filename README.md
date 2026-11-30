@@ -215,15 +215,18 @@ Funciones de consulta y cancelación:
 | `turno_de(id, chat_id)` | Datos del turno, solo si es de ese cliente |
 | `cancelar_turno(id, chat_id)` | Borra solo si es de ese cliente (`AND chat_id`) |
 
-El archivo está en `.gitignore` porque tiene datos de clientes:
+El archivo está en `.gitignore` porque tiene datos de clientes. Por defecto
+vive junto al código; si se define `DATA_DIR` (por ejemplo `/data` en un
+volumen de Railway), se guarda en esa carpeta.
 
 ```bash
 # ver los turnos cargados
 sqlite3 turnos.db "SELECT * FROM turnos ORDER BY fecha_hora;"
 ```
 
-> ⚠️ En Railway o Render el disco se puede borrar en cada reinicio. En el
-> despliegue hay que montar un volumen persistente o pasar a PostgreSQL.
+> ⚠️ En Railway o Render el disco del contenedor se puede borrar en cada
+> redeploy. Con `DATA_DIR=/data` y un volumen montado en `/data`, la base y el
+> log sobreviven. La alternativa es pasar a PostgreSQL.
 
 ## Aviso al dueño
 
@@ -337,12 +340,42 @@ Checklist:
 La consola del servidor también recibe los logs, así que aunque `bot.log` no
 persista, los eventos se pueden ver en el panel de la plataforma.
 
+### Railway, paso a paso
+
+1. En el servicio, ir a **Variables** y cargar:
+
+```dotenv
+TOKEN=el_token_real
+OWNER_ID=tu_id_numérico
+DATA_DIR=/data
+```
+
+2. En **Volumes**, agregar un volumen montado en `/data`. Ahí van a vivir
+   `turnos.db` y `bot.log`, y sobreviven a los redeploys.
+3. En **Settings → Deploy**, fijar el comando de inicio:
+
+```text
+python bot.py
+```
+
+Railpack detecta el proyecto por `requirements.txt` y `bot.py`, e instala las
+dependencias solo. La versión por defecto es Python 3.13; el proyecto soporta
+3.10 o superior.
+4. **No** escalar a más de una réplica: dos procesos haciendo polling con el
+   mismo token chocan (`Conflict: terminated by other getUpdates request`).
+5. Deploy y revisar los logs del servicio. Tiene que aparecer:
+
+```text
+Bot iniciado. Abrí Telegram y mandá /start.
+Application started
+```
+
 ## Estructura
 
 ```text
 telegram-bot-turnos/
 ├── bot.py              # handlers, teclados, conversación y arranque
-├── config.py           # lee TOKEN y OWNER_ID desde .env
+├── config.py           # lee TOKEN y OWNER_ID desde .env o el entorno
 ├── database.py         # SQLite: guardar, consultar y cancelar turnos
 ├── logger_config.py    # logging a consola y bot.log, con filtro de token
 ├── textos.py           # textos y datos del negocio (editar acá)
