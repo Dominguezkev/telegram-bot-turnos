@@ -48,6 +48,7 @@ from telegram.ext import (
 import textos
 from config import obtener_owner_id, obtener_token
 from database import (
+    DATA_DIR,
     cancelar_turno,
     guardar_turno,
     horarios_ocupados,
@@ -569,6 +570,10 @@ def crear_app(token: str) -> Application:
 
 def main() -> None:
     configurar_logging()
+
+    # En los logs queda a la vista dónde se está guardando: sirve para
+    # confirmar que el volumen está montado y que los turnos van a persistir.
+    logger.info("Datos en %s (turnos.db y bot.log)", DATA_DIR)
 
     init_db()  # crea turnos.db la primera vez
     if OWNER_ID is None:

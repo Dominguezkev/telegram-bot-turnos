@@ -4,17 +4,17 @@ El archivo ``turnos.db`` vive junto al bot y está ignorado por git porque
 contiene datos de clientes. En el despliegue (Railway/Render) va a necesitar
 un volumen persistente o PostgreSQL.
 """
-import os
 import sqlite3
 from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
+from rutas import carpeta_datos
 
 # En producción se monta un volumen (por ejemplo /data) y se configura
-# DATA_DIR. Sin esa variable, todo queda junto al código, como en local.
-DATA_DIR = Path(os.getenv("DATA_DIR", BASE_DIR))
+# DATA_DIR. Si falta, rutas.py usa el volumen que detecta Railway. Sin nada
+# de eso, todo queda junto al código, como en local.
+DATA_DIR = carpeta_datos()
 DB = str(DATA_DIR / "turnos.db")
 
 

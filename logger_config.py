@@ -5,15 +5,14 @@ es lo único que cuenta qué pasó. Se escribe en ``bot.log`` (ignorado por git)
 y también en la consola.
 """
 import logging
-import os
 import re
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
+from rutas import carpeta_datos
 
-# Igual que database.py: si hay DATA_DIR (volumen en producción), el log va ahí.
-DATA_DIR = Path(os.getenv("DATA_DIR", BASE_DIR))
+# Igual que database.py: si hay volumen, el log también va ahí.
+DATA_DIR = carpeta_datos()
 RUTA_LOG = DATA_DIR / "bot.log"
 
 FORMATO = "%(asctime)s | %(levelname)s | %(name)s | %(message)s"

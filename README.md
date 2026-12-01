@@ -217,7 +217,8 @@ Funciones de consulta y cancelación:
 
 El archivo está en `.gitignore` porque tiene datos de clientes. Por defecto
 vive junto al código; si se define `DATA_DIR` (por ejemplo `/data` en un
-volumen de Railway), se guarda en esa carpeta.
+volumen de Railway), se guarda en esa carpeta. Si `DATA_DIR` falta pero hay un
+volumen de Railway, se usa la ruta que informa la plataforma.
 
 ```bash
 # ver los turnos cargados
@@ -226,7 +227,8 @@ sqlite3 turnos.db "SELECT * FROM turnos ORDER BY fecha_hora;"
 
 > ⚠️ En Railway o Render el disco del contenedor se puede borrar en cada
 > redeploy. Con `DATA_DIR=/data` y un volumen montado en `/data`, la base y el
-> log sobreviven. La alternativa es pasar a PostgreSQL.
+> log sobreviven. Si `DATA_DIR` falta, el bot usa el volumen que detecta
+> Railway (`RAILWAY_VOLUME_MOUNT_PATH`). La alternativa es pasar a PostgreSQL.
 
 ## Aviso al dueño
 
@@ -351,7 +353,9 @@ DATA_DIR=/data
 ```
 
 2. En **Volumes**, agregar un volumen montado en `/data`. Ahí van a vivir
-   `turnos.db` y `bot.log`, y sobreviven a los redeploys.
+   `turnos.db` y `bot.log`, y sobreviven a los redeploys. Si el volumen está
+   montado, Railway expone `RAILWAY_VOLUME_MOUNT_PATH`; el bot lo usa solo
+   cuando `DATA_DIR` no está definida.
 3. En **Settings → Deploy**, fijar el comando de inicio:
 
 ```text
@@ -366,9 +370,17 @@ dependencias solo. La versión por defecto es Python 3.13; el proyecto soporta
 5. Deploy y revisar los logs del servicio. Tiene que aparecer:
 
 ```text
+Datos en /data (turnos.db y bot.log)
 Bot iniciado. Abrí Telegram y mandá /start.
 Application started
 ```
+
+Esa primera línea confirma dónde está escribiendo. Si dice la carpeta del
+proyecto y no `/data`, el volumen no está montado: los turnos se van a perder
+en el próximo redeploy.
+6. Probar la persistencia **después** de montar el volumen: reservar un turno,
+   hacer un redeploy y mandar `/turnos`. El turno tiene que seguir ahí. Los
+   turnos creados antes de montar el volumen no se recuperan.
 
 ## Estructura
 
@@ -377,6 +389,7 @@ telegram-bot-turnos/
 ├── bot.py              # handlers, teclados, conversación y arranque
 ├── config.py           # lee TOKEN y OWNER_ID desde .env o el entorno
 ├── database.py         # SQLite: guardar, consultar y cancelar turnos
+├── rutas.py            # carpeta de datos: DATA_DIR, volumen de Railway o local
 ├── logger_config.py    # logging a consola y bot.log, con filtro de token
 ├── textos.py           # textos y datos del negocio (editar acá)
 ├── validaciones.py     # validación de nombre y fechas/horarios, sin Telegram
@@ -390,6 +403,7 @@ telegram-bot-turnos/
     ├── test_config.py        # lectura de OWNER_ID desde el entorno
     ├── test_database.py      # duplicados, agenda, cancelación y SQL injection
     ├── test_logging.py       # eventos importantes y token fuera de los logs
+    ├── test_rutas.py         # DATA_DIR, volumen de Railway y carpeta local
     └── test_validaciones.py  # nombre y fechas válidas, pasadas, domingos y horarios
 ```
 
@@ -402,10 +416,10 @@ pip install -r requirements-dev.txt
 python -m pytest tests/ -q
 ```
 
-`test_database.py`, `test_config.py` y `test_logging.py` usan fixtures de
-pytest (`tmp_path`, `monkeypatch`, `caplog`, `pytest.raises`), así que esos
-archivos necesitan pytest. `test_bot.py` y `test_validaciones.py` también se
-pueden correr sin pytest:
+`test_database.py`, `test_config.py`, `test_logging.py` y `test_rutas.py` usan
+fixtures de pytest (`tmp_path`, `monkeypatch`, `caplog`, `pytest.raises`), así
+que esos archivos necesitan pytest. `test_bot.py` y `test_validaciones.py`
+también se pueden correr sin pytest:
 
 ```bash
 python tests/test_bot.py
