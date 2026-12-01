@@ -6,6 +6,7 @@ reutilizarla si algún día el negocio suma WhatsApp o una web.
 from datetime import datetime
 
 import textos
+from zona import ahora_local
 
 # Horarios de atención: (apertura, cierre), con el cierre exclusivo.
 # Lunes a viernes de 9:00 a 19:00; sábados de 9:00 a 14:00; domingos cerrado.
@@ -67,7 +68,7 @@ def validar_fecha(
     reloj real.
     """
     if ahora is None:
-        ahora = datetime.now()
+        ahora = ahora_local()
 
     fecha, tiene_anio = _parsear(texto, ahora.year)
     if fecha is None:

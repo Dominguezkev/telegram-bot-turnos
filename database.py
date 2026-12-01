@@ -10,6 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from rutas import carpeta_datos
+from zona import ahora_local
 
 # En producción se monta un volumen (por ejemplo /data) y se configura
 # DATA_DIR. Si falta, rutas.py usa el volumen que detecta Railway. Sin nada
@@ -74,7 +75,7 @@ def horarios_ocupados(dia: date | datetime) -> list[str]:
 
 def _ahora_texto() -> str:
     """Las fechas se guardan como 'AAAA-MM-DD HH:MM', así que comparar texto sirve."""
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
+    return ahora_local().strftime("%Y-%m-%d %H:%M")
 
 
 def turnos_proximos() -> list[tuple[int, str, str, str]]:

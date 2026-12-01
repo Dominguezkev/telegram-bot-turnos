@@ -189,6 +189,18 @@ para poder testearla con una fecha fija:
 Los horarios están en `textos.py` (`HORARIO_SEMANA` y `HORARIO_SABADO`) y se
 usan tanto para el texto de `/horarios` como para la validación.
 
+### Zona horaria
+
+Las fechas se comparan en **hora argentina**, sin importar dónde corra el bot.
+[`zona.py`](zona.py) le pide la hora a `America/Argentina/Buenos_Aires`
+(UTC-3, sin horario de verano). Railway suele estar en UTC: si se usara el
+reloj del servidor, después de las 21:00 "hoy" se rechazaría como fecha
+pasada y los turnos del día desaparecerían de `/turnos` y `/misturnos`.
+
+Los logs llevan la hora del servidor. Si querés leerlos también en hora
+argentina, agregá `TZ=America/Argentina/Buenos_Aires` en las variables de la
+plataforma (es opcional: la lógica de turnos ya no depende de eso).
+
 ## Base de datos
 
 Los turnos se guardan en `turnos.db`, un archivo SQLite junto al bot:
@@ -350,6 +362,8 @@ persista, los eventos se pueden ver en el panel de la plataforma.
 TOKEN=el_token_real
 OWNER_ID=tu_id_numérico
 DATA_DIR=/data
+# Opcional: solo para que los logs se lean en hora argentina.
+# TZ=America/Argentina/Buenos_Aires
 ```
 
 2. En **Volumes**, agregar un volumen montado en `/data`. Ahí van a vivir
@@ -390,6 +404,7 @@ telegram-bot-turnos/
 ├── config.py           # lee TOKEN y OWNER_ID desde .env o el entorno
 ├── database.py         # SQLite: guardar, consultar y cancelar turnos
 ├── rutas.py            # carpeta de datos: DATA_DIR, volumen de Railway o local
+├── zona.py             # hora argentina, independiente del reloj del servidor
 ├── logger_config.py    # logging a consola y bot.log, con filtro de token
 ├── textos.py           # textos y datos del negocio (editar acá)
 ├── validaciones.py     # validación de nombre y fechas/horarios, sin Telegram
@@ -404,7 +419,8 @@ telegram-bot-turnos/
     ├── test_database.py      # duplicados, agenda, cancelación y SQL injection
     ├── test_logging.py       # eventos importantes y token fuera de los logs
     ├── test_rutas.py         # DATA_DIR, volumen de Railway y carpeta local
-    └── test_validaciones.py  # nombre y fechas válidas, pasadas, domingos y horarios
+    ├── test_validaciones.py  # nombre y fechas válidas, pasadas, domingos y horarios
+    └── test_zona.py          # hora argentina y agenda sin depender del servidor
 ```
 
 ## Tests
@@ -416,10 +432,10 @@ pip install -r requirements-dev.txt
 python -m pytest tests/ -q
 ```
 
-`test_database.py`, `test_config.py`, `test_logging.py` y `test_rutas.py` usan
-fixtures de pytest (`tmp_path`, `monkeypatch`, `caplog`, `pytest.raises`), así
-que esos archivos necesitan pytest. `test_bot.py` y `test_validaciones.py`
-también se pueden correr sin pytest:
+`test_database.py`, `test_config.py`, `test_logging.py`, `test_rutas.py` y
+`test_zona.py` usan fixtures de pytest (`tmp_path`, `monkeypatch`, `caplog`,
+`pytest.raises`), así que esos archivos necesitan pytest. `test_bot.py` y
+`test_validaciones.py` también se pueden correr sin pytest:
 
 ```bash
 python tests/test_bot.py
