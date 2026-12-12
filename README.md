@@ -4,14 +4,15 @@ Bot para un negocio chico (acá, una peluquería de ejemplo) que atiende a los
 clientes por Telegram: responde las consultas de siempre con botones, manda la
 ubicación en un mapa y toma turnos paso a paso.
 
-> 🚧 **Estado: Días 1 a 10 terminados.** Funcionan `/start`, el menú con botones,
+> ✅ **Estado: terminado y desplegado.** Corre 24/7 en Railway con un volumen
+> persistente: los turnos sobreviven a los redeploys. Funcionan `/start`, el menú con botones,
 > `/horarios`, `/precios`, `/ubicacion` (con mapa), `/ayuda` y el flujo de
 > reserva con `ConversationHandler` (`/reservar` + `/cancelar`). Las fechas y
 > el nombre se validan, los turnos se guardan en **SQLite** (sin duplicados) y
 > el dueño recibe un **aviso por Telegram** cuando entra o se cancela una
 > reserva. El cliente puede ver y cancelar sus turnos con `/misturnos`, y el
 > dueño tiene la agenda completa con `/turnos`. El bot registra todo en
-> consola y en `bot.log`, y está listo para desplegar.
+> consola y en `bot.log`, sin exponer el token.
 
 ## Qué hace ahora
 
@@ -465,9 +466,3 @@ de log, que `httpx` no registre las URLs con token y que los eventos clave
 | Error controlado | El usuario ve un mensaje genérico, el detalle va al log |
 | Opción inválida | Un botón viejo no rompe nada: se muestra el menú |
 | `/revoke` documentado | Si el token se filtra, se regenera en BotFather |
-
-## Próximos pasos
-
-1. Día 11-12: desplegar en Railway o Render con las variables de entorno y un
-   volumen para `turnos.db`.
-2. Semana 2: README con capturas, video demo de 1-2 minutos y propuestas.
