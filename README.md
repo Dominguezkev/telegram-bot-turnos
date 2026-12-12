@@ -14,6 +14,18 @@ ubicación en un mapa y toma turnos paso a paso.
 > dueño tiene la agenda completa con `/turnos`. El bot registra todo en
 > consola y en `bot.log`, sin exponer el token.
 
+## Demo
+
+Probalo en Telegram: **[@asistente_turnos_demo_bot](https://t.me/asistente_turnos_demo_bot)**
+
+1. Mandá `/start` y aparece el menú.
+2. Tocá **📅 Reservar turno** y reservá con un nombre de prueba.
+3. Mandá `/misturnos` para verlo y cancelarlo.
+4. Si sos el dueño, `/turnos` muestra la agenda completa.
+
+> Es una demo con la peluquería de ejemplo. Los turnos de prueba se pueden
+> cancelar desde `/misturnos`.
+
 ## Qué hace ahora
 
 - `/start`: saluda y muestra el menú (📅 Reservar turno · 🕒 Horarios · 💲 Precios · 📍 Ubicación).
