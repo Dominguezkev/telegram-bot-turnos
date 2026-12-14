@@ -71,6 +71,9 @@ NOMBRE, SERVICIO, HORA = range(3)
 # Solo texto: los comandos (/cancelar, /start) van por los fallbacks.
 TEXTO = filters.TEXT & ~filters.COMMAND
 
+# Botones del menú que pueden llegar en medio de una reserva.
+BOTONES_MENU = r"^(menu|horarios|precios|ubicacion)$"
+
 
 # --- Teclados -------------------------------------------------------------
 
@@ -451,12 +454,30 @@ async def boton(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     respuesta = textos.CONSULTAS.get(query.data)
     if respuesta is None:
+        logger.info(
+            "Opción inválida: callback=%s chat_id=%s",
+            query.data,
+            getattr(getattr(update, "effective_chat", None), "id", None),
+        )
         await query.edit_message_text(
             textos.OPCION_INVALIDA, reply_markup=teclado_menu()
         )
         return
 
     await query.edit_message_text(respuesta, reply_markup=teclado_volver())
+
+
+async def boton_en_reserva(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> int:
+    """Toca otro botón del menú en medio de una reserva: la corta y responde.
+
+    Si no, la conversación seguiría esperando el nombre o la fecha y el
+    siguiente mensaje se tomaría como respuesta de la reserva.
+    """
+    context.user_data.clear()
+    await boton(update, context)
+    return ConversationHandler.END
 
 
 # --- Conversación ---------------------------------------------------------
@@ -477,14 +498,27 @@ with warnings.catch_warnings():
             CallbackQueryHandler(reservar_boton, pattern="^reservar$"),
         ],
         states={
-            NOMBRE: [MessageHandler(TEXTO, pedir_servicio)],
-            SERVICIO: [MessageHandler(TEXTO, pedir_hora)],
-            HORA: [MessageHandler(TEXTO, confirmar)],
+            NOMBRE: [
+                CallbackQueryHandler(boton_en_reserva, pattern=BOTONES_MENU),
+                MessageHandler(TEXTO, pedir_servicio),
+            ],
+            SERVICIO: [
+                CallbackQueryHandler(boton_en_reserva, pattern=BOTONES_MENU),
+                MessageHandler(TEXTO, pedir_hora),
+            ],
+            HORA: [
+                CallbackQueryHandler(boton_en_reserva, pattern=BOTONES_MENU),
+                MessageHandler(TEXTO, confirmar),
+            ],
         },
         fallbacks=[
             CommandHandler("cancelar", cancelar),
             CommandHandler("start", salir_a_menu),
         ],
+        # Si el cliente dejó una reserva a medias y toca "Reservar turno" de
+        # nuevo, el botón tiene que reiniciarla en vez de caer en "opción
+        # inválida" (los entry_points no se miran con la conversación activa).
+        allow_reentry=True,
         name="reserva",
     )
 

@@ -586,6 +586,34 @@ def test_conversacion_tiene_fallbacks_de_salida():
     assert {"cancelar", "start"} <= comandos, "sin salida, el cliente queda atrapado"
 
 
+def test_la_reserva_se_puede_reiniciar_con_el_boton():
+    # Si quedó una reserva a medias, tocar "Reservar turno" otra vez tiene
+    # que reiniciarla y no responder "esa opción ya no está disponible".
+    assert bot.reserva.allow_reentry is True
+
+    patrones = [
+        handler.pattern
+        for handler in bot.reserva.entry_points
+        if isinstance(handler, CallbackQueryHandler)
+    ]
+    assert any(patron.match("reservar") for patron in patrones)
+
+
+def test_otro_boton_del_menu_corta_la_reserva():
+    query = QueryFalsa("horarios")
+    context = SimpleNamespace(user_data={"nombre": "Ana"})
+
+    estado = asyncio.run(
+        bot.boton_en_reserva(
+            SimpleNamespace(callback_query=query), context
+        )
+    )
+
+    assert estado == ConversationHandler.END, "la reserva tiene que terminar"
+    assert context.user_data == {}, "no pueden quedar datos a medio cargar"
+    assert query.editados[0][0] == textos.HORARIOS
+
+
 def test_la_conversacion_se_registra_antes_del_boton_generico():
     app = bot.crear_app("123456789:AAHfake-token-para-probar")
     handlers = app.handlers[0]

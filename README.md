@@ -181,6 +181,9 @@ database.py guarda el turno (restricción UNIQUE)
   diciembre entiende que un enero es del año siguiente).
 - `/cancelar` funciona en cualquier paso y `/start` también corta la reserva
   y vuelve al menú.
+- Si el cliente toca **📅 Reservar turno** con una reserva a medias, el flujo se
+  reinicia (`allow_reentry`), y si toca otro botón del menú la reserva se corta
+  y se muestra la consulta.
 - **Los turnos se guardan en `turnos.db`**: sobreviven a los reinicios del bot.
 
 > 💡 El botón del menú entra al mismo flujo que `/reservar` mediante un
