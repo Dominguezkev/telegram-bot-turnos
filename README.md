@@ -26,6 +26,47 @@ Probalo en Telegram: **[@asistente_turnos_demo_bot](https://t.me/asistente_turno
 > Es una demo con la peluquería de ejemplo. Los turnos de prueba se pueden
 > cancelar desde `/misturnos`.
 
+### Capturas
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="img/01-menu.jpeg" width="280" alt="Menú principal del bot"><br>
+      <sub>Menú principal</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="img/02-horarios.jpeg" width="280" alt="Horarios de atención"><br>
+      <sub>Horarios de atención</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="img/03-ubicacion.jpeg" width="280" alt="Dirección y mapa"><br>
+      <sub>Ubicación y mapa</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="img/04-precios.jpeg" width="280" alt="Lista de precios"><br>
+      <sub>Lista de precios</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="img/05-reserva.jpeg" width="280" alt="Reserva paso a paso"><br>
+      <sub>Reserva paso a paso</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="img/06-misturnos.jpeg" width="280" alt="Mis turnos y cancelación"><br>
+      <sub>Mis turnos y cancelación</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="img/07-agenda.jpeg" width="280" alt="Agenda del dueño"><br>
+      <sub>Agenda del dueño (<code>/turnos</code>)</sub>
+    </td>
+  </tr>
+</table>
+
 ## Qué hace ahora
 
 - `/start`: saluda y muestra el menú (📅 Reservar turno · 🕒 Horarios · 💲 Precios · 📍 Ubicación).
@@ -426,6 +467,7 @@ telegram-bot-turnos/
 ├── validaciones.py     # validación de nombre y fechas/horarios, sin Telegram
 ├── turnos.db           # se crea al arrancar (ignorado por git)
 ├── bot.log             # se crea al arrancar (ignorado por git)
+├── img/                # capturas del bot para el README
 ├── .env.example        # plantilla del .env
 ├── requirements.txt
 ├── requirements-dev.txt
